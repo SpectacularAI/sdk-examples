@@ -40,12 +40,39 @@ void addFrameSet(spectacularAI::Vio &vio, const Input::Data &data) {
     vio.addFrameSet(&inputFrameSet);
 }
 
+const char* statusValueToString(spectacularAI::StatusValue value) {
+    switch (value) {
+        case spectacularAI::StatusValue::NO: return "NO";
+        case spectacularAI::StatusValue::YES: return "YES";
+        case spectacularAI::StatusValue::NOT_AVAILABLE: return "NOT_AVAILABLE";
+        case spectacularAI::StatusValue::DEPRECATED: return "DEPRECATED";
+    }
+    return "";
+}
+
+std::string statusToJson(const spectacularAI::VioOutput &vioOutput) {
+    const spectacularAI::StatusValue *values = vioOutput.getStatusData();
+    const char * const *names = spectacularAI::VioOutput::getStatusNames();
+    const std::size_t n = spectacularAI::VioOutput::getStatusSize();
+
+    std::ostringstream oss;
+    oss.precision(17);
+    oss << "{\"time\":" << vioOutput.pose.time << ",\"status\":{";
+    for (std::size_t i = 0; i < n; ++i) {
+        if (i > 0) oss << ",";
+        oss << "\"" << names[i] << "\":\"" << statusValueToString(values[i]) << "\"";
+    }
+    oss << "}}";
+    return oss.str();
+}
+
 int main(int argc, char *argv[]) {
     std::vector<std::string> arguments(argv, argv + argc);
     std::unique_ptr<std::ofstream> outputFile;
     std::unique_ptr<Input> input;
     std::string recordingFolder = "";
     bool useFrameSets = false;
+    bool flags = false;
     for (size_t i = 1; i < arguments.size(); ++i) {
         const std::string &argument = arguments.at(i);
         if (argument == "-o") {
@@ -55,6 +82,7 @@ int main(int argc, char *argv[]) {
         else if (argument == "-r") recordingFolder = arguments.at(++i);
         else if (argument == "-i") input = Input::buildJsonl(arguments.at(++i));
         else if (argument == "-f") useFrameSets = true;
+        else if (argument == "--flags") flags = true;
     }
     std::ostream &output = outputFile ? *outputFile : std::cout;
     if (!input) input = Input::buildMock();
@@ -71,8 +99,13 @@ int main(int argc, char *argv[]) {
     if (!recordingFolder.empty()) builder.setRecordingFolder(recordingFolder);
     std::unique_ptr<spectacularAI::Vio> vio = builder.build();
 
+    double prevStatusTime = -1.0;
     vio->setOutputCallback([&](spectacularAI::VioOutputPtr vioOutput) {
         output << vioOutput->asJson().c_str() << std::endl;
+        if (flags && (prevStatusTime < 0.0 || vioOutput->pose.time >= prevStatusTime + 1.0)) {
+            prevStatusTime = vioOutput->pose.time;
+            output << statusToJson(*vioOutput) << std::endl;
+        }
     });
 
     Input::Data data;
